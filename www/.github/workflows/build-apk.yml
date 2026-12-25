@@ -1,0 +1,78 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Accept Android SDK Licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+
+      - name: Build Debug APK
+        timeout-minutes: 12
+        run: |
+          set -e
+          test -f www/index.html
+          npm init -y
+          node -e "const p=require('./package.json'); p.name='begushchiy-v-labirinte'; require('fs').writeFileSync('package.json', JSON.stringify(p,null,2));"
+          npm install --no-audit --no-fund @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npx cap init "Бегущий в лабиринте" "com.glebasik.mazerunner" --web-dir www
+          npx cap add android
+          npx cap sync android
+
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw
+          import glob, shutil
+
+          def make_icon(size):
+              img = Image.new("RGBA", (size, size), (15, 23, 42, 255))
+              d = ImageDraw.Draw(img)
+              pad = int(size * 0.12)
+              w = max(4, int(size * 0.06))
+              d.rectangle([pad, pad, size - pad, size - pad], outline=(148, 163, 184, 255), width=w)
+              d.line([pad, int(size * 0.36), int(size * 0.62), int(size * 0.36)], fill=(148, 163, 184, 255), width=w)
+              d.line([int(size * 0.38), int(size * 0.36), int(size * 0.38), int(size * 0.72)], fill=(148, 163, 184, 255), width=w)
+              d.line([int(size * 0.62), int(size * 0.58), size - pad, int(size * 0.58)], fill=(148, 163, 184, 255), width=w)
+              ex, ey, es = int(size * 0.68), int(size * 0.68), int(size * 0.14)
+              d.rounded_rectangle([ex, ey, ex + es, ey + es], radius=max(2, size // 32), fill=(34, 197, 94, 255))
+              px, py, ps = int(size * 0.20), int(size * 0.18), int(size * 0.14)
+              d.rounded_rectangle([px, py, px + ps, py + ps], radius=max(2, size // 32), fill=(56, 189, 248, 255))
+              return img
+
+          for path in glob.glob("android/app/src/main/res/mipmap-*/ic_launcher*.png"):
+              with Image.open(path) as cur:
+                  sz = cur.size[0]
+              make_icon(sz).save(path)
+
+          shutil.rmtree("android/app/src/main/res/mipmap-anydpi-v26", ignore_errors=True)
+          print("Icons updated")
+          PY
+
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: begushchiy-v-labirinte-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
